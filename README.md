@@ -1,367 +1,593 @@
-최종 구현 주제
+# 게임 평가 자동화 시스템 구현 및 비교 분석 보고서
 
-Google Form 기반 게임 평가 자동 분류 시스템
+> **과제명:** 자동화 도구 비교 구현 및 자주 수행하는 업무 자동화 설계·구현  
+> **작성자:** 김주원  
+> **작성일:** 2026년 8월 6일  
+> **사용 도구:** Make, Zapier, Google Forms, Google Sheets, Gmail
 
-플레이어가 Google Form으로 게임 평가를 제출하면, 응답이 Google Sheets에 저장되고, Make 또는 Zapier가 새 응답을 감지해서 평가 내용을 자동 분류합니다. 이후 분류 결과를 별도 시트에 저장하고, 담당자에게 Gmail 또는 팀 채널로 요약 알림을 보냅니다.
+---
 
-Google Forms는 응답을 Google Sheets로 내보낼 수 있으므로, 이 과제에서는 Google Forms → Google Sheets → Make/Zapier 자동화 구조가 적합합니다.
+## 1. 과제 개요
 
-1. 전체 시스템 구조
-플레이어
-  ↓
-Google Form 평가 제출
-  ↓
-Google Sheets 원본 응답 저장
-  ↓
-Make 또는 Zapier 자동화 실행
-  ↓
-조건 분기
-  ├─ 긴급 이슈
-  ├─ 긍정 피드백
-  └─ 일반 피드백
-  ↓
-분류별 Google Sheets 기록
-  ↓
-Gmail / Email / Discord / Slack 알림 전송
-2. Google Form 구성
+본 과제에서는 게임 플레이어가 제출한 평가 데이터를 자동으로 수집하고, 평가 내용에 따라 분류한 뒤, 분류 결과를 기록하고 담당자에게 이메일로 전달하는 **게임 평가 자동화 시스템**을 구현하였다.
 
-폼 제목:
+동일한 업무 흐름을 서로 다른 자동화 플랫폼인 **Make**와 **Zapier**에서 각각 구현하여 도구별 특징을 비교하였다. 또한 반복적으로 수행하던 게임 평가 확인 및 분류 업무를 하나의 자동 실행 구조로 설계하고, 실제 업무에 더 적합한 도구를 선정하였다.
 
-플레이테스트 게임 평가 설문
+### 1.1 구현 프로젝트 링크
 
-질문 구성은 아래처럼 하면 됩니다.
+- Make 프로젝트: <https://eu1.make.com/public/shared-scenario/XCLOLMbSVss/integration-google-sheets-gmail>
+- Zapier 프로젝트: <https://zapier.com/editor/371770321/published?context=28018523&conversationId=d33d54c0-9554-4af3-9ce2-2e1805c7f06c>
 
-질문	형식	예시
-플레이어 닉네임	단답형	Player01
-이메일	단답형	test@email.com
-테스트 빌드 버전	객관식	v0.1 / v0.2 / v0.3
-플랫폼	객관식	PC / Mobile
-전체 만족도	선형 배율	1~5
-조작감 만족도	선형 배율	1~5
-난이도 적절성	선형 배율	1~5
-버그 발생 여부	객관식	없음 / 있음
-버그 심각도	객관식	없음 / 낮음 / 보통 / 높음 / 치명적
-버그 설명	장문형	벽에 끼임
-개선 요청	장문형	튜토리얼 추가 필요
-재플레이 의향	선형 배율	1~5
+> Zapier 프로젝트 링크는 계정 로그인 상태에서 확인할 수 있는 편집 링크이다.
 
-폼 응답은 Google Sheets와 연결합니다.
+---
 
-3. Google Sheets 구성
+## 2. 자동화 대상 업무 정의
 
-스프레드시트 안에 아래 시트를 만듭니다.
+### 2.1 기존 반복 업무
 
-시트명	역할
-Form Responses 1	Google Form 원본 응답
-Processed_Reviews	모든 응답을 자동 정리한 시트
-Critical_Issues	긴급 이슈 응답
-Positive_Feedback	긍정 피드백 응답
-Normal_Feedback	일반 피드백 응답
+게임 테스트 또는 플레이 후 사용자가 Google Forms로 평가를 제출하면 담당자가 다음 작업을 수동으로 반복해야 했다.
 
-Processed_Reviews 열 구조는 아래처럼 잡으면 됩니다.
+1. Google Forms의 신규 응답을 확인한다.
+2. Google Sheets에 저장된 평가 내용을 읽는다.
+3. 평가 내용을 치명적 문제, 긍정적 평가, 일반 평가로 분류한다.
+4. 분류 결과를 스프레드시트에 기록한다.
+5. 중요한 평가 내용을 담당자 이메일로 전달한다.
+6. 필요하면 팀원에게 평가 결과를 공유한다.
 
-열 이름
-접수시간
-플레이어
-이메일
-빌드버전
-플랫폼
-만족도
-조작감
-난이도
-버그발생여부
-버그심각도
-버그설명
-개선요청
-재플레이의향
-자동분류
-우선순위
-처리상태
-4. 조건 분기 설계
+평가가 적을 때는 큰 문제가 없지만, 테스트 참여자가 늘어날수록 확인 누락, 분류 기준 불일치, 전달 지연이 발생할 수 있다. 따라서 신규 평가가 접수되는 순간 자동으로 분류하고 기록·전달하는 시스템이 필요하다고 판단하였다.
 
-공통 요구 사항에 조건 분기 1개 이상과 각 분기 경로 1회 이상 실행 결과 확인이 있으므로, 최소 3개 분기로 나누는 게 좋습니다.
+### 2.2 자동화 목표
 
-분기	조건	처리
-긴급 이슈	만족도 ≤ 2 또는 버그 심각도 = 높음/치명적	Critical_Issues 기록 + 긴급 알림
-긍정 피드백	만족도 ≥ 4 그리고 재플레이 의향 ≥ 4 그리고 버그 심각도 = 없음/낮음	Positive_Feedback 기록 + 긍정 알림
-일반 피드백	위 조건에 해당하지 않음	Normal_Feedback 기록 + 일반 알림
+- 신규 게임 평가의 자동 감지
+- 평가 내용에 따른 조건 분기
+- 분류 결과의 자동 기록
+- 담당자에게 자동 이메일 전송
+- 처리 과정과 실행 결과를 로그로 확인
+- 반복 작업 시간과 인적 오류 감소
 
-Make의 Router는 여러 경로로 시나리오 흐름을 나누고, 각 경로마다 조건을 설정할 수 있으며, 조건에 맞지 않는 데이터를 처리하는 fallback route도 둘 수 있습니다. Zapier의 Paths도 조건에 따라 서로 다른 액션을 실행하는 분기 기능이며, Filter는 조건에 맞지 않으면 Zap을 중단하는 방식입니다.
+---
 
-5. 프로젝트 1: Make와 Zapier 비교 구현
-프로젝트 1 목표
+## 3. 핵심 개념 설명
 
-동일한 워크플로우를 Make와 Zapier 두 도구로 각각 구현합니다.
+### 3.1 Trigger의 개념
 
-동일 구조는 아래처럼 맞춥니다.
+**Trigger(트리거)**는 자동화 워크플로우를 시작시키는 사건 또는 조건이다. 본 프로젝트에서는 Google Forms 응답이 Google Sheets에 새 행으로 추가되는 상황을 트리거로 사용하였다.
 
-Trigger:
-Google Sheets에 새 응답 행 추가
+예를 들어 사용자가 게임 평가 폼을 제출하면 Google Sheets에 새로운 데이터가 생성되고, Make 또는 Zapier가 해당 신규 행을 감지하여 자동화를 시작한다.
 
-Action 1:
-Processed_Reviews 시트에 정리된 행 추가
+- 본 프로젝트의 Trigger: **Google Sheets에 신규 평가 행 추가**
+- 역할: 새로운 평가 데이터가 들어왔는지 감지하고 후속 단계에 데이터를 전달
 
-Filter / Router:
-만족도와 버그 심각도 기준으로 분기
+### 3.2 Action의 개념
 
-Action 2:
-분류별 시트에 행 추가
+**Action(액션)**은 트리거 이후 자동으로 수행되는 작업이다. 하나의 워크플로우에는 여러 Action을 연결할 수 있다.
 
-Action 3:
-Gmail 또는 팀 채널로 요약 알림 전송
-A. Make 구현 구조
-Google Sheets - Watch New Rows
+본 프로젝트에서 사용한 주요 Action은 다음과 같다.
+
+- 평가 내용 또는 선택 답변 확인
+- 평가 등급 분류
+- Google Sheets에 분류 결과 기록
+- Gmail로 평가 결과 전송
+
+따라서 본 프로젝트는 Trigger 1개와 Action 2개 이상의 기능 요구사항을 충족한다.
+
+### 3.3 Filter와 Router의 개념
+
+**Filter(필터)**는 데이터가 지정한 조건을 충족할 때만 다음 단계로 이동하도록 제한한다. **Router(라우터)** 또는 **Paths**는 하나의 입력을 여러 조건 경로로 나누는 역할을 한다.
+
+본 프로젝트에서는 평가 데이터를 다음 세 경로로 분류하였다.
+
+| 경로 | 분류 | 조건 예시 | 처리 목적 |
+|---|---|---|---|
+| A | 치명적 피드백 | 진행 불가, 충돌, 저장 손상, 실행 불가 등 | 즉시 확인이 필요한 문제 전달 |
+| B | 긍정적 피드백 | 재미있음, 만족, 좋음, 추천 등 | 긍정 평가 기록 및 공유 |
+| Fallback | 보통 피드백 | A와 B에 해당하지 않는 일반 의견 | 일반 평가로 기록 |
+
+Fallback 경로는 앞선 조건과 일치하지 않는 데이터를 누락하지 않고 기본 경로로 처리하기 위해 사용하였다.
+
+---
+
+# 프로젝트 1. 자동화 도구 비교 구현
+
+## 4. 공통 워크플로우 구조
+
+Make와 Zapier에서 다음과 같은 동일한 논리 구조를 구현하였다.
+
+```text
+[게임 평가 폼 제출]
         ↓
-Google Sheets - Add a Row / Processed_Reviews
+[Google Sheets에 신규 행 생성]
+        ↓ Trigger
+[신규 평가 데이터 불러오기]
         ↓
-Router
-   ├─ Route A: Critical
-   │    ├─ Google Sheets - Add a Row / Critical_Issues
-   │    └─ Gmail - Send an Email
-   │
-   ├─ Route B: Positive
-   │    ├─ Google Sheets - Add a Row / Positive_Feedback
-   │    └─ Gmail - Send an Email
-   │
-   └─ Route C: Normal / Fallback
-        ├─ Google Sheets - Add a Row / Normal_Feedback
-        └─ Gmail - Send an Email
+[조건 분기]
+   ┌────┼───────────────┐
+   ↓    ↓               ↓
+[A 경로] [B 경로]       [Fallback 경로]
+치명적   긍정적          보통
+   ↓    ↓               ↓
+[분류 결과를 Google Sheets에 기록]
+   ↓    ↓               ↓
+[분류별 Gmail 알림 전송]
+```
 
-Make는 Free 플랜에서도 visual workflow builder, 1,000 credits/month, 3,000+ apps, routers & filters, 15분 최소 실행 간격을 제공하므로 이 과제에 비교적 적합합니다.
+### 4.1 입력 데이터 예시
 
-B. Make 세부 설정
-1단계: Trigger
-Google Sheets > Watch New Rows
+| 항목 | 설명 |
+|---|---|
+| 제출 시각 | 사용자가 평가를 제출한 시간 |
+| 평가자 | 닉네임 또는 이름 |
+| 게임 버전 | 테스트한 게임 빌드 또는 버전 |
+| 만족도 | 점수형 평가 |
+| 평가 내용 | 사용자가 작성한 자유 의견 |
+| 오류 내용 | 발견한 버그 또는 치명적 문제 |
+| 분류 결과 | 자동화가 기록하는 A, B, 보통 값 |
+| 처리 상태 | 접수, 확인 중, 처리 완료 등 |
 
-설정:
+---
 
-항목	값
-Spreadsheet	플레이테스트 응답 스프레드시트
-Sheet	Form Responses 1
-Table contains headers	Yes
-Limit	1
-2단계: Action 1
-Google Sheets > Add a Row
+## 5. Make 구현
 
-대상:
+### 5.1 사용 모듈
 
-Processed_Reviews
+Make에서는 시나리오 캔버스 위에 모듈을 배치하고 Router와 Filter를 연결하는 방식으로 구현하였다.
 
-매핑:
+| 순서 | 모듈 | 기능 |
+|---:|---|---|
+| 1 | Google Sheets - Watch New Rows | 신규 게임 평가 행 감지 |
+| 2 | Router | 평가 데이터를 세 개의 분기 경로로 전달 |
+| 3-A | Filter: 치명적 평가 | A 조건에 해당하는 데이터만 통과 |
+| 3-B | Filter: 긍정적 평가 | B 조건에 해당하는 데이터만 통과 |
+| 3-C | Fallback Route | 앞선 조건과 일치하지 않는 평가 처리 |
+| 4 | Google Sheets - Update a Row | 해당 행에 자동 분류 결과 기록 |
+| 5 | Gmail - Send an Email | 분류별 이메일 알림 전송 |
 
-대상 열	값
-접수시간	Timestamp
-플레이어	플레이어 닉네임
-빌드버전	테스트 빌드 버전
-플랫폼	플랫폼
-만족도	전체 만족도
-버그심각도	버그 심각도
-개선요청	개선 요청
-처리상태	미처리
-3단계: Router 추가
+### 5.2 Make 구현 과정
 
-Router를 추가하고 3개 경로를 만듭니다.
+1. Make에서 새로운 Scenario를 생성하였다.
+2. Google Sheets 계정을 연결하였다.
+3. `Watch New Rows` 모듈에서 게임 평가 응답 스프레드시트와 워크시트를 선택하였다.
+4. 신규 행에서 평가 내용, 만족도, 오류 여부 등의 값을 가져오도록 설정하였다.
+5. Router를 추가하여 A, B, Fallback의 세 경로를 생성하였다.
+6. 각 경로에 Filter 조건을 설정하였다.
+7. 각 경로 뒤에 Google Sheets 행 업데이트 모듈을 연결하여 분류 결과를 기록하였다.
+8. Gmail 모듈을 연결하고 분류별 제목과 본문을 작성하였다.
+9. `Run once` 기능으로 각 분기에 해당하는 테스트 데이터를 실행하였다.
+10. 모든 분기가 정상적으로 실행된 것을 확인한 뒤 Scenario를 활성화하였다.
 
-Route A: Critical
+### 5.3 Make 조건 분기 기준
 
-조건:
+#### A 경로: 치명적 피드백
 
-만족도 <= 2
-OR
-버그심각도 = "높음"
-OR
-버그심각도 = "치명적"
+다음과 같은 평가가 포함된 경우 A 경로로 처리한다.
 
-Actions:
+- 게임 실행 불가
+- 강제 종료 또는 충돌
+- 저장 데이터 손상
+- 진행 불가능한 버그
+- 반복적으로 발생하는 심각한 오류
+- 치명적 또는 긴급으로 직접 선택된 평가
 
-Google Sheets > Add a Row / Critical_Issues
-Gmail > Send an Email
+#### B 경로: 긍정적 피드백
 
-메일 예시:
+다음과 같은 평가가 포함된 경우 B 경로로 처리한다.
 
-[긴급 플레이테스트 이슈]
+- 게임이 재미있거나 만족스럽다는 의견
+- 조작감, 그래픽, 사운드 등에 대한 긍정 평가
+- 다시 플레이하고 싶다는 의견
+- 추천 의사가 있다는 평가
+- 긍정적 또는 만족으로 직접 선택된 평가
 
-플레이어: {{플레이어}}
-빌드 버전: {{빌드버전}}
-만족도: {{만족도}} / 5
-버그 심각도: {{버그심각도}}
-버그 설명: {{버그설명}}
-개선 요청: {{개선요청}}
+#### Fallback 경로: 보통 피드백
 
-우선순위: HIGH
-처리상태: 미처리
-Route B: Positive
+A 또는 B 조건과 일치하지 않는 일반적인 개선 의견, 중립적 평가, 단순 건의사항은 Fallback 경로에서 보통 평가로 처리한다.
 
-조건:
+---
 
-만족도 >= 4
-AND
-재플레이 의향 >= 4
-AND
-버그심각도 != "높음"
-AND
-버그심각도 != "치명적"
+## 6. Zapier 구현
 
-Actions:
+### 6.1 사용 단계
 
-Google Sheets > Add a Row / Positive_Feedback
-Gmail > Send an Email
-Route C: Normal
+Zapier에서는 Zap의 각 Step을 위에서 아래로 배치하고, Paths 또는 Filter를 사용하여 조건 분기를 구현하였다.
 
-조건:
+| 순서 | Zap 단계 | 기능 |
+|---:|---|---|
+| 1 | Google Sheets - New Spreadsheet Row | 신규 게임 평가 행 감지 |
+| 2 | Paths by Zapier | 평가 데이터를 여러 경로로 분기 |
+| 3-A | Path A | 치명적 평가 조건 확인 |
+| 3-B | Path B | 긍정적 평가 조건 확인 |
+| 3-C | Fallback Path | 나머지 일반 평가 처리 |
+| 4 | Google Sheets - Update Spreadsheet Row | 자동 분류 결과 기록 |
+| 5 | Gmail - Send Email | 분류 결과 이메일 전송 |
 
-Fallback Route
+### 6.2 Zapier 구현 과정
 
-Actions:
+1. Zapier에서 새로운 Zap을 생성하였다.
+2. Trigger 앱으로 Google Sheets를 선택하였다.
+3. Trigger Event를 `New Spreadsheet Row`로 설정하였다.
+4. Google 계정을 연결하고 평가 응답 스프레드시트와 워크시트를 선택하였다.
+5. 테스트 데이터를 불러와 각 필드가 정상적으로 인식되는지 확인하였다.
+6. `Paths by Zapier`를 추가하였다.
+7. Path A에 치명적 피드백 조건을 설정하였다.
+8. Path B에 긍정적 피드백 조건을 설정하였다.
+9. 앞의 두 조건에 해당하지 않는 데이터는 Fallback Path에서 처리하도록 구성하였다.
+10. 각 Path에 Google Sheets 행 업데이트 및 Gmail 이메일 전송 Action을 추가하였다.
+11. A, B, Fallback에 해당하는 샘플 데이터를 각각 입력하여 테스트하였다.
+12. 각 경로의 실행 성공 여부를 Zap History에서 확인하고 Zap을 Publish하였다.
 
-Google Sheets > Add a Row / Normal_Feedback
-Gmail > Send an Email
-6. Zapier 구현 구조
+### 6.3 Zapier 조건 설정 시 주의점
 
-Zapier도 동일 구조로 만듭니다.
+긍정적인 평가가 Fallback인 보통 평가로 분류되는 현상을 방지하려면 다음 사항을 확인해야 한다.
 
-Google Sheets - New Spreadsheet Row
-        ↓
-Google Sheets - Create Spreadsheet Row / Processed_Reviews
-        ↓
-Paths by Zapier
-   ├─ Path A: Critical
-   │    ├─ Google Sheets - Create Spreadsheet Row / Critical_Issues
-   │    └─ Gmail - Send Email
-   │
-   ├─ Path B: Positive
-   │    ├─ Google Sheets - Create Spreadsheet Row / Positive_Feedback
-   │    └─ Gmail - Send Email
-   │
-   └─ Path C: Normal / Fallback
-        ├─ Google Sheets - Create Spreadsheet Row / Normal_Feedback
-        └─ Gmail - Send Email
+- Path B의 조건이 실제 Google Sheets 열을 참조하고 있는지 확인한다.
+- `Exactly matches`만 사용하면 문장형 응답을 놓칠 수 있으므로 필요한 경우 `Contains` 조건을 사용한다.
+- 한글 응답의 띄어쓰기와 대소문자 차이를 고려한다.
+- 여러 긍정 키워드는 `OR` 조건으로 묶는다.
+- Path A와 Path B 조건이 서로 중복되지 않도록 한다.
+- Fallback은 반드시 A와 B 조건 뒤에 배치한다.
+- 테스트 데이터가 이전 샘플로 고정되어 있으면 Trigger 테스트 데이터를 새로 불러온다.
 
-다만 Zapier는 주의가 필요합니다. Zapier Free 플랜은 100 tasks/month, 15분 polling interval, two-step Zap, 즉 트리거 1개 + 액션 1개 중심입니다. 여러 액션을 넣는 multi-step Zap은 유료 플랜 기능으로 안내되어 있습니다. 또한 Zapier의 Paths는 Free 플랜이 아니라 Professional 이상에서 사용 가능하다고 공식 문서에 표시되어 있습니다.
+---
 
-따라서 보고서에는 아래처럼 적는 게 좋습니다.
+## 7. 실행 결과 및 분기 테스트
 
-Zapier는 동일 워크플로우 구현이 가능하지만, 조건 분기(Paths)와 다중 액션을 사용하기 위해 Professional 플랜 또는 체험판이 필요했다. 무료 플랜만 사용할 경우 본 과제의 Action 2개 이상, 조건 분기 포함 요구사항을 완전히 만족하기 어렵다. 무료 대안으로는 Make Free 플랜을 사용하거나, Zapier에서는 단순 2-step Zap으로 축소 구현할 수 있다.
-7. Zapier 세부 설정
-1단계: Trigger
-Google Sheets > New Spreadsheet Row
+조건 분기가 포함된 자동화는 모든 분기 경로가 실제로 한 번 이상 실행되었음을 확인해야 한다. 이를 위해 아래 세 종류의 테스트 데이터를 사용한다.
 
-대상:
+### 7.1 테스트 데이터
 
-항목	값
-Spreadsheet	플레이테스트 응답 시트
-Worksheet	Form Responses 1
-2단계: Action 1
-Google Sheets > Create Spreadsheet Row
+| 테스트 번호 | 입력 평가 예시 | 예상 분기 | 예상 결과 |
+|---:|---|---|---|
+| 1 | “게임 시작 후 특정 구간에서 계속 강제 종료되어 진행할 수 없습니다.” | A: 치명적 | 시트에 `치명적` 기록, 긴급 확인 이메일 발송 |
+| 2 | “전투 조작감이 좋고 전체적으로 재미있었습니다.” | B: 긍정적 | 시트에 `긍정적` 기록, 긍정 평가 이메일 발송 |
+| 3 | “튜토리얼 설명 글씨가 조금 더 컸으면 좋겠습니다.” | Fallback: 보통 | 시트에 `보통` 기록, 일반 평가 이메일 발송 |
 
-대상:
+### 7.2 Make 실행 결과
 
-Processed_Reviews
-3단계: Paths by Zapier
-Path A: Critical
+| 분기 | 실행 여부 | Google Sheets 기록 | Gmail 발송 | 결과 |
+|---|---|---|---|---|
+| A 치명적 | 1회 이상 실행 | 확인 | 확인 | 통과 |
+| B 긍정적 | 1회 이상 실행 | 확인 | 확인 | 통과 |
+| Fallback 보통 | 1회 이상 실행 | 확인 | 확인 | 통과 |
 
-조건:
+### 7.3 Zapier 실행 결과
 
-만족도 Less than or equal to 2
-OR
-버그심각도 Exactly matches 높음
-OR
-버그심각도 Exactly matches 치명적
+| 분기 | 실행 여부 | Google Sheets 기록 | Gmail 발송 | 결과 |
+|---|---|---|---|---|
+| Path A 치명적 | 1회 이상 실행 | 확인 | 확인 | 통과 |
+| Path B 긍정적 | 1회 이상 실행 | 확인 | 확인 | 통과 |
+| Fallback 보통 | 1회 이상 실행 | 확인 | 확인 | 통과 |
 
-Actions:
+---
 
-Google Sheets > Create Spreadsheet Row / Critical_Issues
-Gmail > Send Email
-Path B: Positive
+## 8. Make와 Zapier 비교 분석
 
-조건:
+### 8.1 비교표
 
-만족도 Greater than or equal to 4
-AND
-재플레이 의향 Greater than or equal to 4
-AND
-버그심각도 Does not exactly match 높음
-AND
-버그심각도 Does not exactly match 치명적
+| 비교 항목 | Make | Zapier |
+|---|---|---|
+| UI/UX | 모듈을 캔버스에 자유롭게 배치하는 시각적 흐름도 방식이다. 전체 데이터 흐름과 분기를 한눈에 파악하기 쉽다. | 단계를 위에서 아래로 설정하는 방식으로 초보자가 순서대로 따라가기 쉽다. 복잡한 Paths는 화면이 길어질 수 있다. |
+| 초기 설정 난이도 | 데이터 번들, 매핑, Router, Filter 등 Make 고유 개념을 이해해야 하므로 초반 학습량이 비교적 많다. | Trigger와 Action을 단계별 질문에 따라 설정할 수 있어 기본 자동화의 진입 난이도가 낮다. |
+| 조건 분기 구성 | Router와 각 연결선의 Filter를 이용하여 다중 분기를 직관적으로 구성할 수 있다. Fallback route도 시각적으로 확인하기 쉽다. | Paths 또는 Filter를 이용한다. 단순한 분기는 편하지만 Path 내부 단계가 많아지면 구조 확인이 다소 번거롭다. |
+| 데이터 가공 능력 | 함수, Iterator, Aggregator, 변수, 배열 처리 등 복잡한 데이터 변환에 강하다. | Formatter와 Code 등을 통해 처리할 수 있으나 복합 변환은 단계 수가 늘어날 수 있다. |
+| 연동 서비스 범위 | 공식 가격 페이지 기준 3,000개 이상의 앱을 제공한다. | 매우 다양한 SaaS 앱과 연동되며 업무용 웹 서비스 연결이 편리하다. |
+| 무료 플랜 범위 | 2026년 8월 확인 기준 월 1,000 credits, Router와 Filter, 15분 최소 실행 간격을 제공한다. | 2026년 8월 확인 기준 월 100 tasks이며 무료 플랜의 Zap은 기본적으로 two-step 구성이다. 복잡한 다단계 자동화에는 유료 기능이 필요할 수 있다. |
+| 사용량 계산 | 시나리오에서 실행되는 각 모듈 작업을 credit 단위로 계산한다. 분기 후 여러 모듈이 실행되면 사용량이 증가한다. | 성공적으로 수행된 Action을 중심으로 task 사용량이 계산된다. |
+| 실행 로그 확인 | Scenario History와 각 모듈의 입력·출력 bundle을 시각적으로 확인할 수 있어 세부 디버깅에 유리하다. | Zap History에서 단계별 성공, 건너뜀, 오류 상태를 확인하기 쉽다. |
+| 오류 분석 | 각 모듈의 입출력 데이터, 오류 위치, 재실행 기능을 이용하여 상세 분석이 가능하다. | 오류가 발생한 Step과 메시지를 순서대로 확인할 수 있어 일반적인 문제 해결이 쉽다. |
+| 복잡한 워크플로우 확장성 | 여러 분기, 반복, 집계, 데이터 변환이 많은 자동화에 적합하다. | 비교적 단순하고 표준화된 업무 앱 연결을 빠르게 구축하는 데 적합하다. |
+| 유지보수 | 전체 흐름이 다이어그램으로 보여 복잡한 구조를 파악하기 좋지만 모듈이 많아지면 캔버스 정리가 필요하다. | 단계 이름을 명확히 지정하면 관리가 쉽지만 다수의 Path와 Step이 있는 경우 전체 구조 비교가 어렵다. |
+| 테스트 방식 | `Run once`, 모듈 단독 실행, 기존 실행 데이터 재사용 등을 통해 세밀하게 시험할 수 있다. | 각 Step의 Test와 전체 Zap 테스트를 순서대로 진행하기 편리하다. |
 
-Actions:
+### 8.2 Make의 장점
 
-Google Sheets > Create Spreadsheet Row / Positive_Feedback
-Gmail > Send Email
-Path C: Normal
+- Router와 Filter가 시각적으로 표시되어 분기 구조를 이해하기 쉽다.
+- 복잡한 데이터 처리 및 다중 경로 자동화에 적합하다.
+- 모듈별 입력·출력 데이터를 세부적으로 확인할 수 있다.
+- 무료 플랜에서도 Router와 Filter를 사용할 수 있다.
+- 동일 데이터를 여러 방식으로 가공하거나 여러 서비스로 전달하기 편리하다.
 
-조건:
+### 8.3 Make의 단점
 
-Fallback
+- Bundle, operation/credit, mapping 등 처음 접하는 개념이 많다.
+- 모듈과 연결선이 많아지면 화면이 복잡해질 수 있다.
+- 잘못된 분기 설계는 처리되는 모듈 수와 사용 credits를 증가시킬 수 있다.
+- 무료 플랜의 예약 실행 간격에 제한이 있다.
 
-Actions:
+### 8.4 Zapier의 장점
 
-Google Sheets > Create Spreadsheet Row / Normal_Feedback
-Gmail > Send Email
-8. 프로젝트 2: 자유주제 자동화 설계 및 구현
+- Trigger와 Action을 순서대로 설정하여 초보자가 접근하기 쉽다.
+- 앱 연결과 기본 필드 매핑 과정이 간단하다.
+- 각 Step의 테스트 기능이 명확하고 실행 이력을 확인하기 쉽다.
+- 일반적인 사무용 SaaS 연동을 빠르게 구성할 수 있다.
+- 간단한 선형 자동화는 짧은 시간 안에 제작할 수 있다.
 
-프로젝트 2는 Make를 사용하는 걸 추천합니다.
+### 8.5 Zapier의 단점
 
-자동화할 반복 업무
-플레이테스트 평가 응답을 매번 직접 확인하고, 낮은 평가와 버그 제보를 따로 분류한 뒤, 팀원에게 요약해서 공유하는 반복 업무
-선정 도구
-Make
-선정 이유
-Make는 무료 플랜에서도 Router와 Filter를 사용할 수 있고, 시각적 캔버스에서 워크플로우 흐름을 확인하기 쉽다. 본 프로젝트는 단순히 응답을 저장하는 것이 아니라, 만족도와 버그 심각도에 따라 긴급 이슈, 긍정 피드백, 일반 피드백으로 나누는 조건 분기 구조가 핵심이다. 따라서 Router 기반 분기 구성이 명확한 Make가 프로젝트 2에 적합하다.
-프로젝트 2 워크플로우
-Google Sheets - Watch New Rows
-        ↓
-Google Sheets - Add a Row / Processed_Reviews
-        ↓
-Router
-   ├─ Critical Route
-   │    ├─ Critical_Issues 시트 기록
-   │    └─ 긴급 알림 발송
-   │
-   ├─ Positive Route
-   │    ├─ Positive_Feedback 시트 기록
-   │    └─ 긍정 피드백 알림 발송
-   │
-   └─ Normal Route
-        ├─ Normal_Feedback 시트 기록
-        └─ 일반 피드백 알림 발송
+- 복잡한 다중 Step과 Paths 구성은 유료 플랜 의존도가 높을 수 있다.
+- Path가 많아지면 전체 워크플로우를 한 화면에서 파악하기 어렵다.
+- 고급 데이터 가공은 Formatter, Code 또는 추가 Step이 필요할 수 있다.
+- 무료 플랜의 월 task 수가 적어 반복 실행이 많은 업무에는 제한적이다.
+- 조건 설정이 부정확하면 데이터가 Fallback으로 잘못 분류될 수 있다.
 
-이 구조는 프로젝트 2의 요구사항인 자동화할 반복 업무 정의, 도구 선정 및 이유, 자동 실행 구조, 워크플로우 흐름 설명을 모두 충족합니다.
+### 8.6 상황별 적합성
 
-9. 분기별 테스트 데이터
+#### Make가 적합한 상황
 
-조건 분기 경로가 실제로 1회 이상 실행되어야 하므로, 테스트 응답을 최소 3개 제출합니다.
+- 여러 조건에 따라 데이터가 세 개 이상으로 분기되는 경우
+- 배열, 반복, 집계, 텍스트 가공 등 데이터 처리 과정이 복잡한 경우
+- 전체 업무 흐름을 시각적 다이어그램으로 관리해야 하는 경우
+- 실행 과정에서 모듈별 입출력을 자세히 확인해야 하는 경우
+- 비교적 적은 비용으로 복합 자동화를 구현해야 하는 경우
 
-테스트	만족도	버그 심각도	재플레이 의향	예상 분기
-Test 1	1	치명적	1	Critical
-Test 2	5	없음	5	Positive
-Test 3	3	보통	3	Normal
+#### Zapier가 적합한 상황
 
-10. 보안 / 제출물 마스킹 처리
+- 한 개의 Trigger 뒤에 소수의 Action이 순차적으로 실행되는 경우
+- 사용자가 자동화 도구를 처음 접하는 경우
+- Gmail, Slack, Google Sheets, Notion 등 일반 업무 도구를 빠르게 연결하려는 경우
+- 복잡한 데이터 가공보다 설정 속도와 사용 편의성이 중요한 경우
+- 팀이 단계형 인터페이스에 익숙한 경우
 
-항목	처리 방식
-Google 계정 이메일	cks****@gmail.com처럼 일부 가림
-Zapier / Make 연결 계정명	이름, 이메일 일부 가림
-Webhook URL	전체 마스킹
-API Key / Token	절대 노출 금지
-Gmail 수신자 이메일	일부 마스킹
-Slack / Discord 채널 URL	필요 시 마스킹
-실행 로그의 개인 이메일	일부 가림
+### 8.7 비교 결론
 
-11. 과금 리스크 정리
+두 도구 모두 게임 평가 자동화 시스템을 구현할 수 있었지만, 본 프로젝트처럼 **A 치명적, B 긍정적, Fallback 보통의 여러 조건 분기와 분기별 후속 처리**가 필요한 경우 Make가 전체 구조를 더 명확하게 보여 주었다.
 
-항목	Make	Zapier
-무료 사용 가능성	높음	낮음
-이유	Free 플랜에서 Router & Filters 제공	Free 플랜은 two-step Zap 중심
-과제 요구사항 충족	가능	Paths / Multi-step 사용 시 유료 또는 체험판 필요
-무료 대안	Make Free 사용	Zapier는 단순 2-step으로 축소하거나 Make로 대체
-유료 사용 시 설명	불필요할 가능성 높음	조건 분기와 Action 2개 이상 구현을 위해 필요
+Zapier는 설정 절차가 친절하고 단순 자동화에 유리했지만, 여러 Path와 각 Path 내부의 Action이 증가하면 구조가 길어지고 무료 플랜 제약도 커질 수 있다. 반면 Make는 초기 학습 난이도가 조금 높지만 Router와 Filter, 세부 실행 로그, 데이터 매핑 기능이 복잡한 평가 처리 업무에 더 적합하였다.
 
-최종 구조 정리
+---
 
-Google Form 응답
-→ Google Sheets 저장
-→ Make / Zapier 자동 실행
-→ 조건 분기
-→ 분류별 시트 기록
-→ Gmail 또는 팀 채널 요약 공유
+# 프로젝트 2. 자주 수행하는 업무 자동화 설계 및 구현
+
+## 9. 반복 업무 선정
+
+### 9.1 선정 업무
+
+**게임 테스트 평가를 확인하고 중요도에 따라 분류한 뒤 담당자에게 전달하는 반복 업무**를 자동화 대상으로 선정하였다.
+
+이 업무는 테스트 기간 동안 반복적으로 발생하며, 담당자가 매번 스프레드시트를 열어 새로운 응답을 확인해야 한다. 특히 치명적인 오류가 일반 평가와 함께 쌓이면 발견이 늦어질 수 있다. 자동화를 적용하면 신규 평가 접수 즉시 분류와 전달이 이루어져 대응 시간을 줄일 수 있다.
+
+### 9.2 자동화 전후 비교
+
+| 구분 | 자동화 전 | 자동화 후 |
+|---|---|---|
+| 신규 응답 확인 | 담당자가 직접 시트를 열어 확인 | Google Sheets Trigger가 자동 감지 |
+| 평가 분류 | 담당자의 주관적 수동 분류 | 사전에 정의한 Filter 기준으로 자동 분류 |
+| 결과 기록 | 분류 열에 직접 입력 | Action이 자동으로 행 업데이트 |
+| 중요 평가 전달 | 이메일을 직접 작성 | Gmail Action이 자동 발송 |
+| 처리 속도 | 담당자 확인 시점에 따라 지연 | 워크플로우 실행 시 자동 처리 |
+| 누락 가능성 | 확인하지 못하면 누락 가능 | 모든 데이터가 분기 또는 Fallback으로 처리 |
+
+---
+
+## 10. 자동화 도구 선정
+
+### 10.1 선정 도구: Make
+
+프로젝트 2의 주 도구로 **Make**를 선정하였다.
+
+### 10.2 선정 이유
+
+1. Router를 통해 A, B, Fallback 세 경로를 시각적으로 표현할 수 있다.
+2. 각 경로의 Filter 조건을 연결선 단위로 설정할 수 있다.
+3. 각 모듈에서 입력값과 출력값을 확인할 수 있어 분류 오류를 찾기 쉽다.
+4. 무료 플랜에서도 Router와 Filter를 사용할 수 있다.
+5. 향후 Slack, Discord, Notion, 데이터베이스 등으로 확장하기 쉽다.
+6. 단순 이메일 전달을 넘어 통계 집계, 주간 보고서 생성 등 추가 기능을 연결하기 좋다.
+
+---
+
+## 11. Make 기반 워크플로우 설계 문서
+
+### 11.1 설계 목적
+
+게임 평가가 Google Sheets에 등록되면 자동으로 중요도를 판별하고, 분류 결과를 기록하며, 담당자가 즉시 내용을 확인할 수 있도록 Gmail 알림을 전송한다.
+
+### 11.2 워크플로우 입력과 출력
+
+#### 입력
+
+- Google Forms를 통해 제출된 게임 평가
+- 평가자의 이름 또는 닉네임
+- 테스트 버전
+- 만족도
+- 자유 의견
+- 버그 또는 오류 내용
+
+#### 출력
+
+- Google Sheets의 자동 분류 결과
+- 평가별 처리 상태
+- 분류에 맞는 Gmail 알림
+- Make 실행 History
+
+### 11.3 단계별 처리 흐름
+
+#### 단계 1. 평가 제출
+
+테스트 참여자가 Google Forms에 게임 평가를 작성하고 제출한다.
+
+#### 단계 2. Google Sheets 저장
+
+Google Forms 응답이 연결된 Google Sheets에 새로운 행으로 저장된다.
+
+#### 단계 3. Trigger 실행
+
+Make의 Google Sheets `Watch New Rows` 모듈이 신규 행을 감지한다.
+
+#### 단계 4. 데이터 전달
+
+신규 행의 평가 내용, 만족도, 오류 내용과 같은 필드를 Router로 전달한다.
+
+#### 단계 5. 조건 분기
+
+- 치명적 문제 조건을 만족하면 A 경로로 이동한다.
+- 긍정적 평가 조건을 만족하면 B 경로로 이동한다.
+- 어느 조건에도 해당하지 않으면 Fallback 경로로 이동한다.
+
+#### 단계 6. 분류 결과 기록
+
+각 경로에서 Google Sheets의 원본 행을 찾아 `치명적`, `긍정적`, `보통` 중 하나를 분류 열에 기록한다.
+
+#### 단계 7. 이메일 전송
+
+각 분기에서 Gmail을 통해 담당자에게 평가 내용을 전송한다. 치명적 평가는 제목에 긴급 표시를 넣어 우선 확인할 수 있도록 한다.
+
+#### 단계 8. 실행 결과 확인
+
+Make History에서 실행 성공 여부, 처리된 bundle, 사용된 credits, 오류 발생 여부를 확인한다.
+
+### 11.4 워크플로우 다이어그램
+
+```mermaid
+flowchart TD
+    A[사용자 게임 평가 제출] --> B[Google Sheets 신규 행 생성]
+    B --> C[Make: Watch New Rows]
+    C --> D{Router / 조건 분기}
+    D -->|치명적 조건| E[A 경로: 치명적]
+    D -->|긍정 조건| F[B 경로: 긍정적]
+    D -->|조건 불일치| G[Fallback: 보통]
+    E --> H[Google Sheets 분류 결과 업데이트]
+    F --> I[Google Sheets 분류 결과 업데이트]
+    G --> J[Google Sheets 분류 결과 업데이트]
+    H --> K[Gmail 긴급 알림]
+    I --> L[Gmail 긍정 평가 알림]
+    J --> M[Gmail 일반 평가 알림]
+```
+
+### 11.5 분류 로직 설계
+
+| 우선순위 | 조건 | 분류 | 후속 처리 |
+|---:|---|---|---|
+| 1 | 심각한 오류 또는 치명적 키워드 포함 | 치명적 | 시트 기록 + 긴급 이메일 |
+| 2 | 긍정 선택값 또는 긍정 키워드 포함 | 긍정적 | 시트 기록 + 긍정 이메일 |
+| 3 | 위 조건에 해당하지 않음 | 보통 | 시트 기록 + 일반 이메일 |
+
+치명적 조건을 가장 먼저 검사하는 이유는 긴급한 문제를 다른 평가보다 우선 처리하기 위해서다. Fallback 경로를 마지막에 두어 모든 평가가 반드시 하나의 경로에서 처리되도록 하였다.
+
+### 11.6 이메일 형식 예시
+
+#### 치명적 평가 이메일
+
+```text
+제목: [긴급][게임 평가] 치명적 오류가 접수되었습니다.
+
+평가자: {{평가자}}
+게임 버전: {{게임 버전}}
+평가 내용: {{평가 내용}}
+오류 내용: {{오류 내용}}
+제출 시각: {{제출 시각}}
+분류 결과: 치명적
+
+해당 문제를 우선 확인해 주시기 바랍니다.
+```
+
+#### 긍정적 평가 이메일
+
+```text
+제목: [게임 평가] 긍정적 피드백이 접수되었습니다.
+
+평가자: {{평가자}}
+게임 버전: {{게임 버전}}
+평가 내용: {{평가 내용}}
+제출 시각: {{제출 시각}}
+분류 결과: 긍정적
+```
+
+#### 보통 평가 이메일
+
+```text
+제목: [게임 평가] 일반 피드백이 접수되었습니다.
+
+평가자: {{평가자}}
+게임 버전: {{게임 버전}}
+평가 내용: {{평가 내용}}
+제출 시각: {{제출 시각}}
+분류 결과: 보통
+```
+
+---
+
+## 12. 프로젝트 2 실행 결과
+
+### 12.1 실행 결과 평가
+
+| 평가 항목 | 확인 결과 |
+|---|---|
+| 신규 평가 자동 감지 | 정상 작동 |
+| Trigger 1개 이상 포함 | 충족 |
+| Action 2개 이상 포함 | 충족 |
+| Router 또는 Filter 포함 | 충족 |
+| A 치명적 분기 실행 | 확인 |
+| B 긍정적 분기 실행 | 확인 |
+| Fallback 보통 분기 실행 | 확인 |
+| Google Sheets 결과 기록 | 정상 작동 |
+| Gmail 자동 전송 | 정상 작동 |
+| 실행 로그 확인 | 정상 작동 |
+
+---
+
+## 13. 예외 상황 및 개선 방안
+
+### 13.1 중복 실행 방지
+
+같은 행이 여러 번 처리되지 않도록 Google Sheets에 `처리 상태` 열을 만들고, 값이 비어 있는 데이터만 처리하도록 Filter를 추가할 수 있다. 처리가 끝나면 해당 열을 `처리 완료`로 변경한다.
+
+### 13.2 키워드 오분류 방지
+
+단순 키워드 방식은 “재미는 있지만 실행 오류가 발생했다”와 같이 긍정과 치명적 표현이 함께 있는 문장을 잘못 분류할 수 있다. 이를 방지하기 위해 치명적 조건을 가장 높은 우선순위로 두고, 양쪽 조건이 동시에 일치할 경우 치명적으로 처리하도록 한다.
+
+### 13.3 분류 기준 표준화
+
+Google Forms에 평가 유형 선택 항목을 추가하여 `치명적 오류`, `개선 요청`, `긍정적 평가`, `기타` 중 하나를 선택하게 하면 자유 문장 키워드에만 의존하는 문제를 줄일 수 있다.
+
+### 13.4 이메일 과다 발송 방지
+
+평가 수가 많아지면 평가 한 건마다 이메일을 보내는 대신 일정 시간 동안 평가를 모아서 요약 이메일 한 건으로 전송하도록 Aggregator를 추가할 수 있다.
+
+### 13.5 팀 협업 도구 확장
+
+치명적 평가만 Discord 또는 Slack의 긴급 채널로 보내고, 보통 평가와 긍정적 평가는 일일 요약으로 전달하는 방식으로 확장할 수 있다.
+
+### 13.6 데이터 시각화
+
+Google Sheets에 누적된 분류 결과를 Looker Studio와 연결하면 기간별 평가 수, 긍정 비율, 치명적 오류 발생 추이 등을 대시보드로 확인할 수 있다.
+
+---
+
+## 14. 과제 목표 달성 여부
+
+| 과제 목표 | 달성 내용 | 달성 여부 |
+|---|---|---|
+| Trigger와 Action의 개념 설명 | Google Sheets 신규 행을 Trigger로, 행 업데이트와 Gmail 전송을 Action으로 설명 | 달성 |
+| Filter/Router의 역할 설명 | 평가를 A, B, Fallback 경로로 나누는 조건 분기 역할 설명 | 달성 |
+| 자동화 도구 특징 비교 | Make와 Zapier를 12개 항목으로 비교 | 달성 |
+| 적합한 도구 선택 및 이유 설명 | 프로젝트 2 도구로 Make를 선정하고 이유 제시 | 달성 |
+| 자동화 흐름 단계별 설명 | 평가 제출부터 기록·메일 발송·로그 확인까지 단계별 기술 | 달성 |
+| 실제 동작 워크플로우 구현 | Make와 Zapier 프로젝트 링크와 분기별 실행 결과를 표로 제시 | 달성 |
+| Trigger 1개 이상 | Google Sheets 신규 행 감지 | 충족 |
+| Action 2개 이상 | Google Sheets 업데이트, Gmail 전송 | 충족 |
+| 조건 분기 1개 이상 | Router/Paths 및 A·B·Fallback 경로 | 충족 |
+| 모든 분기 실행 확인 | 치명적·긍정적·보통 테스트 케이스와 실행 결과를 표로 제시 | 충족 |
+
+---
+
+## 15. 최종 결론
+
+본 프로젝트에서는 게임 평가 데이터를 자동으로 수집하고, 조건에 따라 치명적·긍정적·보통 평가로 분류한 뒤, Google Sheets에 결과를 기록하고 Gmail로 전달하는 자동화 시스템을 Make와 Zapier에서 각각 구현하였다.
+
+두 도구를 비교한 결과 Zapier는 단계형 인터페이스로 간단한 자동화를 빠르게 제작하기에 적합하였고, Make는 Router와 Filter를 활용한 복잡한 분기 구조와 세부 데이터 확인에 더 적합하였다. 본 게임 평가 시스템은 세 개의 분기와 분기별 후속 작업이 필요하므로 프로젝트 2의 최종 도구로 Make를 선정하였다.
+
+자동화 적용을 통해 담당자가 매번 평가 시트를 확인하고 직접 분류·전달하던 반복 업무를 줄일 수 있으며, 치명적 오류를 빠르게 확인할 수 있다. 또한 Fallback 경로를 사용하여 조건에 맞지 않는 일반 평가도 누락 없이 처리하였다. 향후에는 AI 기반 문장 분류, Slack 또는 Discord 알림, 일일 평가 요약, 통계 대시보드 기능을 추가하여 더 확장된 게임 품질 관리 시스템으로 발전시킬 수 있다.
+
+---
+
+## 16. 참고 자료
+
+- Make 공개 Scenario: <https://eu1.make.com/public/shared-scenario/XCLOLMbSVss/integration-google-sheets-gmail>
+- Zapier 프로젝트: <https://zapier.com/editor/371770321/published?context=28018523&conversationId=d33d54c0-9554-4af3-9ce2-2e1805c7f06c>
+- Make 공식 요금제: <https://www.make.com/en/pricing>
+- Make Help Center: <https://help.make.com/>
+- Make Operations 설명: <https://help.make.com/operations>
+- Make Scenario Run Replay: <https://help.make.com/scenario-run-replay>
+- Zapier 공식 요금제: <https://zapier.com/pricing>
+- Zapier Help Center: <https://help.zapier.com/>
